@@ -63,7 +63,7 @@ if(ANDROID)
         $<TARGET_OBJECTS:android_native_app_glue>
     )
     target_link_libraries(
-        hello_xr PRIVATE ${ANDROID_LIBRARY} ${ANDROID_LOG_LIBRARY}
+        hello_xr PRIVATE ${ANDROID_LIBRARY} ${ANDROID_LOG_LIBRARY} mediandk aaudio
     )
 
     # Only for Android because it lacks a command line

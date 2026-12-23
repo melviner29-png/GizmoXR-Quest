@@ -4,6 +4,23 @@
 
 #include "openxr/openxr.h"
 #include "pch.h"
+#include "gizmoxr_eye.h"
+#include "gizmoxr_video_receiver.h"
+#include "gizmoxr_pose_history.h"
+#include <sys/socket.h>
+#include <arpa/inet.h>
+#include <chrono>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <android/log.h>
+static void GizmoSendPose(const XrQuaternionf& q,const XrVector3f& p){using Clock=std::chrono::steady_clock; static int sock=-1; static sockaddr_in dst{}; static XrQuaternionf base{}; static XrVector3f basePos{}; static bool calibrated=false; static Clock::time_point last{}; auto now=Clock::now();
+const auto xbox87=GX87::xbox.load();
+if(!xbox87){calibrated=false;return;}
+if(dst.sin_addr.s_addr!=xbox87){dst.sin_addr.s_addr=xbox87;calibrated=false;}
+if(sock<0){sock=socket(AF_INET,SOCK_DGRAM,0); if(sock<0)return; dst.sin_family=AF_INET; dst.sin_port=htons(9000);} if(!calibrated || now-last>std::chrono::milliseconds(500)){GX56::Clear(); base=q; basePos=p; calibrated=true; __android_log_print(ANDROID_LOG_INFO,"GizmoXR","Tracking calibrated");}  last=now; double x=-(base.w*q.x-base.x*q.w-base.y*q.z+base.z*q.y); double y=-(base.w*q.y+base.x*q.z-base.y*q.w-base.z*q.x); double z=base.w*q.z-base.x*q.y+base.y*q.x-base.z*q.w; double w=base.w*q.w+base.x*q.x+base.y*q.y+base.z*q.z; double yaw=atan2(2*(x*z+y*w),1-2*(x*x+y*y))*57.2957795; double pitch=asin(std::clamp(2*(x*w-y*z),-1.0,1.0))*57.2957795; double roll=atan2(2*(x*y+z*w),1-2*(x*x+z*z))*57.2957795; double dx=p.x-basePos.x,dy=p.y-basePos.y,dz=p.z-basePos.z; double ux=-base.x,uy=-base.y,uz=-base.z; double tx=2*(uy*dz-uz*dy),ty=2*(uz*dx-ux*dz),tz=2*(ux*dy-uy*dx); double px=dx+base.w*tx+uy*tz-uz*ty,py=dy+base.w*ty+uz*tx-ux*tz,pz=-(dz+base.w*tz+ux*ty-uy*tx); static unsigned long long trackingId=0; char msg[128]; int n=snprintf(msg,sizeof(msg),"%.2f,%.2f,%.2f,%.4f,%.4f,%.4f,%llu",yaw,pitch,roll,px,py,pz,++trackingId); static GX42::Metric poseInterval;
+poseInterval.tick("pose_interval",GX42::nowUs());
+if(n>0 && n<128){GX56::Store(trackingId,q,GX42::nowUs()); sendto(sock,msg,n,MSG_DONTWAIT,reinterpret_cast<sockaddr*>(&dst),sizeof(dst));}}
 #include "common.h"
 #include "platformdata.h"
 #include "platformplugin.h"
@@ -816,6 +833,7 @@ struct OpenXrProgram : IOpenXrProgram {
                                         bool* requestRestart) {
         const XrSessionState oldState = m_sessionState;
         m_sessionState = stateChangedEvent.state;
+        GX89::focused.store(IsSessionFocused());
 
         Log::Write(Log::Level::Info, Fmt("XrEventDataSessionStateChanged: state %s->%s session=%lld time=%lld", to_string(oldState),
                                          to_string(m_sessionState), stateChangedEvent.session, stateChangedEvent.time));
@@ -953,6 +971,7 @@ struct OpenXrProgram : IOpenXrProgram {
         XrFrameWaitInfo frameWaitInfo{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState frameState{XR_TYPE_FRAME_STATE};
         CHECK_XRCMD(xrWaitFrame(m_session, &frameWaitInfo, &frameState));
+        const auto frameStartUs=GX42::nowUs();
 
         XrFrameBeginInfo frameBeginInfo{XR_TYPE_FRAME_BEGIN_INFO};
         CHECK_XRCMD(xrBeginFrame(m_session, &frameBeginInfo));
@@ -973,6 +992,10 @@ struct OpenXrProgram : IOpenXrProgram {
         frameEndInfo.layerCount = (uint32_t)layers.size();
         frameEndInfo.layers = layers.data();
         CHECK_XRCMD(xrEndFrame(m_session, &frameEndInfo));
+        static GX42::Metric frameTime, frameInterval;
+        const auto endUs=GX42::nowUs();
+        frameTime.record("wait_return_to_end",endUs-frameStartUs);
+        frameInterval.tick("xr_end_interval",endUs);
     }
 
     bool RenderLayer(XrTime predictedDisplayTime, std::vector<XrCompositionLayerProjectionView>& projectionLayerViews,
@@ -995,7 +1018,9 @@ struct OpenXrProgram : IOpenXrProgram {
             return false;  // There is no valid tracking poses for the views.
         }
 
-        CHECK(viewCountOutput == viewCapacityInput);
+        if(IsSessionFocused()) GizmoVideo::Start();
+        if(IsSessionFocused() && viewCountOutput==2 && (viewState.viewStateFlags & XR_VIEW_STATE_ORIENTATION_TRACKED_BIT) && (viewState.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) && (viewState.viewStateFlags & XR_VIEW_STATE_POSITION_TRACKED_BIT)){ const auto& a=m_views[0].pose.position; const auto& b=m_views[1].pose.position; GizmoSendPose(m_views[0].pose.orientation,XrVector3f{(a.x+b.x)*0.5f,(a.y+b.y)*0.5f,(a.z+b.z)*0.5f}); }
+        static bool opticsLogged=false; if(!opticsLogged && viewCountOutput==2) { opticsLogged=true; for(unsigned e=0;e<2;++e) { const auto& f=m_views[e].fov; const auto& p=m_views[e].pose.position; __android_log_print(ANDROID_LOG_INFO,"GizmoXROptics","Eye %u FOV radians: L=%.4f R=%.4f U=%.4f D=%.4f Position: %.5f %.5f %.5f\n",e,f.angleLeft,f.angleRight,f.angleUp,f.angleDown,p.x,p.y,p.z); } const auto& a=m_views[0].pose.position; const auto& b=m_views[1].pose.position; __android_log_print(ANDROID_LOG_INFO,"GizmoXROptics","IPD: %.2f mm\n",1000.0*sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z))); } CHECK(viewCountOutput == viewCapacityInput);
         CHECK(viewCountOutput == m_configViews.size());
         CHECK(viewCountOutput == m_swapchains.size());
 
@@ -1081,6 +1106,7 @@ struct OpenXrProgram : IOpenXrProgram {
 
             const XrSwapchainImageBaseHeader* const swapchainImage =
                 m_swapchainImages[viewSwapchain.handle]->GetGenericColorImage(swapchainImageIndex);
+            GizmoXREyeIndex() = static_cast<unsigned>(i);
             m_graphicsPlugin->RenderView(projectionLayerViews[i], swapchainImage, m_colorSwapchainFormat, cubes);
 
             XrSwapchainImageReleaseInfo releaseInfo{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};

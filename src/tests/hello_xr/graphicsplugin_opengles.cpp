@@ -12,6 +12,11 @@
 
 #include "common/gfxwrapper_opengl.h"
 #include <common/xr_linear.h>
+#ifdef XR_USE_PLATFORM_ANDROID
+#include "gizmoxr_screen.h"
+#include "gizmoxr_panel.h"
+#endif
+
 
 #define GL(glcmd)                                                                                                    \
     {                                                                                                                \
@@ -64,6 +69,9 @@ struct OpenGLESGraphicsPlugin : public IGraphicsPlugin {
     OpenGLESGraphicsPlugin& operator=(OpenGLESGraphicsPlugin&&) = delete;
 
     ~OpenGLESGraphicsPlugin() override {
+#ifdef XR_USE_PLATFORM_ANDROID
+        m_panel88.release();
+#endif
         if (m_swapchainFramebuffer != 0) {
             glDeleteFramebuffers(1, &m_swapchainFramebuffer);
         }
@@ -144,6 +152,7 @@ struct OpenGLESGraphicsPlugin : public IGraphicsPlugin {
     }
 
     void InitializeResources() {
+        GizmoScreen::GX79NewContext();
         glGenFramebuffers(1, &m_swapchainFramebuffer);
 
         GLuint vertexShader = glCreateShader(GL_VERTEX_SHADER);
@@ -378,6 +387,13 @@ struct OpenGLESGraphicsPlugin : public IGraphicsPlugin {
         XrMatrix4x4f vp;
         XrMatrix4x4f_Multiply(&vp, &proj, &view);
 
+        #ifdef XR_USE_PLATFORM_ANDROID
+        bool ready88=false;
+        if(!GizmoScreen::Draw(vp,pose,layerView.fov,ready88))
+            m_panel88.draw(layerView.fov,swapchainFormat==GL_SRGB8_ALPHA8,ready88);
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        return;
+#endif
         // Set cube primitive data.
         glBindVertexArray(m_vao);
 
@@ -405,6 +421,7 @@ struct OpenGLESGraphicsPlugin : public IGraphicsPlugin {
 
    private:
 #ifdef XR_USE_PLATFORM_ANDROID
+    GX88::Panel m_panel88;
     XrGraphicsBindingOpenGLESAndroidKHR m_graphicsBinding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
 #endif
 

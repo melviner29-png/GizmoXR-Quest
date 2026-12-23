@@ -1,0 +1,20 @@
+#pragma once
+#include "gizmoxr_eye.h"
+#include <fstream>
+#include <vector>
+#include <cstring>
+#include <chrono>
+class GizmoXRStaticVideo {
+template<class T> using Ptr = Microsoft::WRL::ComPtr<T>;
+Ptr<ID3D11Texture2D> texture; Ptr<ID3D11ShaderResourceView> srv; Ptr<ID3D11VertexShader> vs; Ptr<ID3D11PixelShader> ps; Ptr<ID3D11SamplerState> sampler; Ptr<ID3D11Buffer> cb; Ptr<ID3D11RasterizerState> raster; bool attempted=false; std::chrono::steady_clock::time_point nextFrame{}; std::ifstream video; std::vector<unsigned char> framePixels = std::vector<unsigned char>(960*540*4);
+public:
+bool Draw(ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, unsigned eye) {
+if(!attempted) { attempted=true; std::vector<unsigned char> pixels(960*540*4); video.open("G:\\AI\\GizmoXR\\decoded-test.rgba",std::ios::binary); if(!video.read(reinterpret_cast<char*>(pixels.data()),pixels.size())) return false;
+D3D11_TEXTURE2D_DESC td{}; td.Width=960; td.Height=540; td.MipLevels=1; td.ArraySize=1; td.Format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB; td.SampleDesc.Count=1; td.Usage=D3D11_USAGE_DEFAULT; td.BindFlags=D3D11_BIND_SHADER_RESOURCE; D3D11_SUBRESOURCE_DATA data{}; data.pSysMem=pixels.data(); data.SysMemPitch=960*4; CHECK_HRCMD(dev->CreateTexture2D(&td,&data,texture.GetAddressOf())); CHECK_HRCMD(dev->CreateShaderResourceView(texture.Get(),nullptr,srv.GetAddressOf()));
+const char* shader=R"GX(Texture2D image:register(t0); SamplerState samp:register(s0); cbuffer Eye:register(b0){float4 settings;}; struct V{float4 pos:SV_POSITION;float2 uv:TEXCOORD0;}; V VS(uint id:SV_VertexID){V o;o.uv=float2((id<<1)&2,id&2);o.pos=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;} float4 PS(V i):SV_TARGET{float x=(settings.x*480+0.5+saturate(i.uv.x)*479)/960;float y=(0.5+saturate(i.uv.y)*539)/540;return float4(image.Sample(samp,float2(x,y)).rgb,1);})GX";
+Ptr<ID3DBlob> v,p; CHECK_HRCMD(D3DCompile(shader,strlen(shader),nullptr,nullptr,nullptr,"VS","vs_5_0",0,0,v.GetAddressOf(),nullptr)); CHECK_HRCMD(D3DCompile(shader,strlen(shader),nullptr,nullptr,nullptr,"PS","ps_5_0",0,0,p.GetAddressOf(),nullptr)); CHECK_HRCMD(dev->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,vs.GetAddressOf())); CHECK_HRCMD(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,ps.GetAddressOf()));
+D3D11_SAMPLER_DESC sd{}; sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxAnisotropy=1; sd.ComparisonFunc=D3D11_COMPARISON_NEVER; sd.MaxLOD=D3D11_FLOAT32_MAX; CHECK_HRCMD(dev->CreateSamplerState(&sd,sampler.GetAddressOf()));
+D3D11_BUFFER_DESC bd{}; bd.ByteWidth=16; bd.BindFlags=D3D11_BIND_CONSTANT_BUFFER; CHECK_HRCMD(dev->CreateBuffer(&bd,nullptr,cb.GetAddressOf())); D3D11_RASTERIZER_DESC rd{}; rd.FillMode=D3D11_FILL_SOLID; rd.CullMode=D3D11_CULL_NONE; rd.DepthClipEnable=TRUE; CHECK_HRCMD(dev->CreateRasterizerState(&rd,raster.GetAddressOf())); }
+if(!raster || eye>1)return false; if(eye==0 && std::chrono::steady_clock::now()>=nextFrame){nextFrame=std::chrono::steady_clock::now()+std::chrono::microseconds(16667);if(!video.read(reinterpret_cast<char*>(framePixels.data()),framePixels.size())){video.clear();video.seekg(0);video.read(reinterpret_cast<char*>(framePixels.data()),framePixels.size());} if(video)ctx->UpdateSubresource(texture.Get(),0,nullptr,framePixels.data(),960*4,0);} float c[4]={static_cast<float>(eye),0,0,0}; ctx->UpdateSubresource(cb.Get(),0,nullptr,c,0,0); ctx->OMSetRenderTargets(1,&rtv,nullptr); ctx->OMSetBlendState(nullptr,nullptr,0xffffffff); ctx->RSSetState(raster.Get()); ctx->IASetInputLayout(nullptr); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); ctx->VSSetShader(vs.Get(),nullptr,0); ctx->PSSetShader(ps.Get(),nullptr,0); ID3D11Buffer* b=cb.Get(); ctx->PSSetConstantBuffers(0,1,&b); ID3D11ShaderResourceView* r=srv.Get(); ctx->PSSetShaderResources(0,1,&r); ID3D11SamplerState* s=sampler.Get(); ctx->PSSetSamplers(0,1,&s); ctx->Draw(3,0); r=nullptr; ctx->PSSetShaderResources(0,1,&r); ctx->RSSetState(nullptr); return true;
+}
+};

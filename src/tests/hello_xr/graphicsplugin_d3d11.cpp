@@ -15,6 +15,7 @@
 #include <D3Dcompiler.h>
 
 #include "d3d_common.h"
+#include "gizmoxr_static_video.h"
 
 using namespace Microsoft::WRL;
 using namespace DirectX;
@@ -298,6 +299,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
         ID3D11RenderTargetView* renderTargets[] = {renderTargetView.Get()};
         m_deviceContext->OMSetRenderTargets((UINT)ArraySize(renderTargets), renderTargets, depthStencilView.Get());
 
+        // GizmoXR static video temporarily disabled for base VR validation
         const XMMATRIX spaceToView = XMMatrixInverse(nullptr, LoadXrPose(layerView.pose));
         XrMatrix4x4f projectionMatrix;
         XrMatrix4x4f_CreateProjectionFov(&projectionMatrix, GRAPHICS_D3D, layerView.fov, 0.05f, 100.0f);
@@ -350,6 +352,7 @@ struct D3D11GraphicsPlugin : public IGraphicsPlugin {
     ComPtr<ID3D11Buffer> m_viewProjectionCBuffer;
     ComPtr<ID3D11Buffer> m_cubeVertexBuffer;
     ComPtr<ID3D11Buffer> m_cubeIndexBuffer;
+    GizmoXRStaticVideo m_gizmoVideo;
     std::array<float, 4> m_clearColor;
 };
 }  // namespace
